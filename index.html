@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Vinay | AI Portfolio</title>
+    <link rel="stylesheet" href="index.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&family=Outfit:wght@400;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body>
+    <div class="background-blobs">
+        <div class="blob blob-1"></div>
+        <div class="blob blob-2"></div>
+        <div class="blob blob-3"></div>
+    </div>
+
+    <main class="container">
+        <header class="header">
+            <div class="profile">
+                <div class="avatar-container">
+                    <img src="https://ui-avatars.com/api/?name=Vinay&background=0D8ABC&color=fff&size=150" alt="Vinay" class="avatar">
+                    <div class="online-indicator"></div>
+                </div>
+                <div class="profile-info">
+                    <h1>Vinay</h1>
+                    <p class="title">Full-Stack & AI Engineer</p>
+                </div>
+            </div>
+            <div class="status-badge" id="status-badge">
+                <i class="fas fa-microchip"></i>
+                <span id="status-text">Initializing Engine...</span>
+            </div>
+        </header>
+
+        <section class="chat-interface">
+            <div id="chat-box" class="chat-box">
+                <!-- Messages will be inserted here -->
+            </div>
+            
+            <div class="loading-overlay" id="loading-overlay">
+                <div class="loader">
+                    <svg viewBox="0 0 100 100">
+                        <circle cx="50" cy="50" r="45"></circle>
+                    </svg>
+                </div>
+                <p id="loading-text">Downloading AI Brain (~80MB)...<br><small>(Runs locally in your browser!)</small></p>
+                <div class="progress-bar-container">
+                    <div class="progress-bar" id="progress-bar"></div>
+                </div>
+            </div>
+
+            <form id="chat-form" class="chat-form">
+                <input type="text" id="user-input" placeholder="Ask about my skills, projects, or why you should hire me..." disabled autocomplete="off" />
+                <button type="submit" id="send-btn" disabled>
+                    <i class="fas fa-paper-plane"></i>
+                </button>
+            </form>
+        </section>
+    </main>
+
+    <script type="module" src="app.js"></script>
+</body>
+</html>
