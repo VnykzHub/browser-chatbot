@@ -29,3 +29,7 @@
 ### Phase 2.3: Dynamic Model Benchmarking
 **Goal**: Allow seamless, in-browser testing of various GGUF/MLC models to find the ultimate winner.
 **Outcome**: **SUCCESS**. Implemented a UI dropdown containing 5 competitive models (Llama 3.2 1B, SmolLM2 360M, TinyLlama 1.1B, Qwen2 0.5B, Gemma 2B). Integrated dynamic reloading logic to trigger `engine.unload()`, clear the chat history DOM, and swap models on the fly.
+
+### Phase 2.4: Fully Automated Programmatic Benchmarking
+**Goal**: Create a headless, automated testing suite to sequentially load models, run 15 prompts, score the outputs, and export a JSON report.
+**Outcome**: **SUCCESS**. Built `test.html` which acts as an isolated benchmarking lab. It cycles through the models, handles timeouts and crashes gracefully, auto-scores responses based on persona rules (no questions, no first-person), and generates a downloadable JSON report with tokens/sec metrics.

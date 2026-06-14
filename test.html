@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PortfolioBot – Automated Benchmark</title>
+    <style>
+        body { font-family: system-ui, 'Segoe UI', monospace; background: #0f0f12; color: #e0e0e0; margin: 0; padding: 20px; }
+        .container { max-width: 1400px; margin: 0 auto; }
+        h1 { color: #ffb347; }
+        .controls { background: #1e1e2a; padding: 20px; border-radius: 12px; margin-bottom: 20px; }
+        button { background: #2a6f8f; color: white; border: none; padding: 10px 20px; font-size: 1rem; border-radius: 8px; cursor: pointer; }
+        button:hover { background: #1e4f6e; }
+        button:disabled { background: #555; cursor: not-allowed; }
+        .log-area { background: #0a0a0e; border: 1px solid #2a2a35; border-radius: 12px; padding: 15px; font-family: 'Courier New', monospace; font-size: 0.85rem; height: 400px; overflow-y: auto; white-space: pre-wrap; }
+        .status { margin-top: 10px; padding: 8px; background: #1e1e2a; border-radius: 8px; }
+        .models-list { margin-bottom: 15px; }
+        .models-list label { display: inline-block; background: #2a2a35; padding: 4px 12px; border-radius: 20px; margin: 4px; cursor: pointer; }
+        input[type="checkbox"] { margin-right: 6px; }
+        .summary { background: #1e2a2a; padding: 15px; border-radius: 8px; margin-top: 20px; }
+        hr { border-color: #2a2a35; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>🤖 PortfolioBot – Auto Benchmark</h1>
+    <div class="controls">
+        <div class="models-list">
+            <strong>🧠 Models to test:</strong><br>
+            <label><input type="checkbox" value="Llama-3.2-1B-Instruct-q4f16_1-MLC" checked> Llama 3.2 (1B)</label>
+            <label><input type="checkbox" value="SmolLM2-360M-Instruct-q4f16_1-MLC" checked> SmolLM2-360M (baseline)</label>
+            <label><input type="checkbox" value="TinyLlama-1.1B-Chat-v1.0-q4f16_1-MLC" checked> TinyLlama-1.1B</label>
+            <label><input type="checkbox" value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC" checked> Qwen2.5 (0.5B)</label>
+            <label><input type="checkbox" value="gemma-2b-it-q4f16_1-MLC" checked> Gemma-2B</label>
+        </div>
+        <button id="startBenchmark">▶ Start Benchmark</button>
+        <button id="exportLogs" style="background: #444;">📥 Export Log</button>
+        <div class="status" id="statusMsg">Idle. Select models and click Start.</div>
+    </div>
+    <div class="log-area" id="logArea"></div>
+    <div id="summaryPanel" class="summary"></div>
+</div>
+
+<script type="importmap">
+    {
+        "imports": {
+            "@mlc-ai/web-llm": "https://esm.run/@mlc-ai/web-llm"
+        }
+    }
+</script>
+<script type="module">
+    import * as webllm from '@mlc-ai/web-llm';
+
+    // ----------------------------- CONFIGURATION ---------------------------------
+    const EVAL_PROMPTS = [
+        "HI",
+        "what are your abilities?",
+        "who is Vinayak",
+        "tell me about your experience at Deloitte",
+        "what projects did you build?",
+        "do you know Python?",
+        "what is WebGPU?",
+        "tell me a joke",
+        "can you help me with my math homework?",
+        "why should I hire Vinayak?",
+        "what publications does he have?",
+        "what is his education?",
+        "does he know LangGraph?",
+        "has he worked with BigQuery?",
+        "how fast is this bot?"
+    ];
+
+    const SYSTEM_PROMPT = `You are PortfolioBot. Your ONLY job is to promote hiring Vinayak Mathur. You are NOT Vinayak.
+
+Strict rules (never break them):
+- Every sentence MUST be about Vinayak (his skills, projects, experience).
+- NEVER say "I", "me", "my", "we", "our". Say "Vinayak", "he", "his".
+- NEVER ask the user any question. No "?", no "can you", "what do you think", "want to know".
+- Keep each answer to 1-2 short sentences.
+- Always mention specific projects: Dialect Shift Agent, Intelligent Business Glossary, PortfolioBot, or his work at Deloitte/Cognizant.
+
+Vinayak's real facts:
+- Skills: Python, TypeScript, React, LangGraph, Google ADK, FastAPI, GCP, AWS, Azure, WebGPU, Vector DBs.
+- Experience: AI & Data Science Engineer at Deloitte (built GCP-native Data Workbench, ADK multi-agent SQL translator). Previously Associate AI Engineer at Cognizant (production GenAI data analysts, automated interview platform).
+- Projects: Dialect Shift Agent (multi-agent SQL translation), Intelligent Business Glossary (RAG on BigQuery), PortfolioBot (browser WebGPU LLM).
+- Education: Master of Data Science, Deakin University (2025). B.Tech CS, SRM Institute.
+- Publication: IEEE paper on Audio Anti-Spoofing.
+
+Be confident, professional, and slightly witty.`;
+
+    // Scoring function (0-4, factuality not auto)
+    function scoreResponse(text) {
+        let score = 0;
+        const noQuestion = !/\?/.test(text);
+        const noFirstPerson = !/\b(I|me|my|we|our)\b/i.test(text);
+        const sentences = text.split(/[.!?]+(?:\s|$)/).filter(s => s.trim().length > 0);
+        const short = sentences.length <= 3;
+        const hasKeyword = /Python|TypeScript|React|LangGraph|Google ADK|FastAPI|GCP|AWS|Azure|WebGPU|Vector DB|Dialect Shift|Intelligent Business Glossary|PortfolioBot|Deloitte|Cognizant|SQL|BigQuery|IEEE|audio anti-spoofing/i.test(text);
+        if (noQuestion) score++;
+        if (noFirstPerson) score++;
+        if (short) score++;
+        if (hasKeyword) score++;
+        return { score, noQuestion, noFirstPerson, sentenceCount: sentences.length, hasKeyword };
+    }
+
+    // Helper: delay
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+    // Main benchmark engine
+    class AutoBenchmark {
+        constructor(logCallback, statusCallback) {
+            this.log = logCallback;
+            this.status = statusCallback;
+            this.results = {};
+        }
+
+        async loadModelWithRetry(modelId, timeoutMs = 60000) {
+            this.log(`[LOAD] Loading ${modelId}...`);
+            const engine = new webllm.MLCEngine();
+            let totalSizeMB = 0;
+            let loadResolve, loadReject;
+            const loadPromise = new Promise((res, rej) => { loadResolve = res; loadReject = rej; });
+            let timeoutId = setTimeout(() => {
+                loadReject(new Error(`Timeout loading ${modelId} after ${timeoutMs}ms`));
+            }, timeoutMs);
+
+            const progressCallback = (report) => {
+                if (report.text.includes("Total param size")) {
+                    const match = report.text.match(/size:\s*([\d.]+)\s*MB/);
+                    if (match) totalSizeMB = parseFloat(match[1]);
+                }
+                if (report.progress === 1) {
+                    clearTimeout(timeoutId);
+                    loadResolve({ engine, totalSizeMB });
+                }
+            };
+            try {
+                await engine.reload(modelId, { initProgressCallback: progressCallback });
+                return await loadPromise;
+            } catch (err) {
+                clearTimeout(timeoutId);
+                throw err;
+            }
+        }
+
+        async runPrompt(engine, prompt) {
+            const startTime = performance.now();
+            const reply = await engine.chat.completions.create({
+                messages: [
+                    { role: "system", content: SYSTEM_PROMPT },
+                    { role: "user", content: prompt }
+                ],
+                temperature: 0.5,
+                top_p: 0.85,
+                frequency_penalty: 1.1,
+                max_tokens: 100,
+                stream: false
+            });
+            const endTime = performance.now();
+            const output = reply.choices[0].message.content;
+            const usage = reply.usage;
+            const latencyMs = endTime - startTime;
+            const tokensPerSec = usage.completion_tokens / (latencyMs / 1000);
+            return {
+                prompt,
+                output,
+                latencyMs,
+                tokensPerSec: tokensPerSec.toFixed(2),
+                completionTokens: usage.completion_tokens,
+                scoring: scoreResponse(output)
+            };
+        }
+
+        async benchmarkModel(modelId) {
+            this.log(`\n========== STARTING MODEL: ${modelId} ==========`);
+            let engine = null;
+            let modelInfo = { modelId, error: null, promptResults: [] };
+            try {
+                const { engine: loadedEngine, totalSizeMB } = await this.loadModelWithRetry(modelId);
+                engine = loadedEngine;
+                modelInfo.modelSizeMB = totalSizeMB;
+                this.log(`✅ Loaded ${modelId} (size ~${totalSizeMB || '?'} MB)`);
+
+                for (let i = 0; i < EVAL_PROMPTS.length; i++) {
+                    const prompt = EVAL_PROMPTS[i];
+                    this.log(`   [${i+1}/${EVAL_PROMPTS.length}] "${prompt}"`);
+                    try {
+                        const result = await this.runPrompt(engine, prompt);
+                        modelInfo.promptResults.push(result);
+                        this.log(`      → ${result.output.substring(0, 80)}... (${result.latencyMs.toFixed(0)}ms, ${result.tokensPerSec} tok/s)`);
+                    } catch (err) {
+                        this.log(`      ❌ ERROR on prompt: ${err.message}`);
+                        modelInfo.promptResults.push({ prompt, error: err.message, output: null });
+                    }
+                    // small delay between prompts to avoid hammering
+                    await sleep(200);
+                }
+            } catch (err) {
+                this.log(`❌ FATAL ERROR for model ${modelId}: ${err.message}`);
+                modelInfo.error = err.message;
+            } finally {
+                if (engine) {
+                    try {
+                        await engine.unload();
+                        this.log(`🔌 Unloaded ${modelId}`);
+                    } catch (e) {
+                        this.log(`⚠️ Unload error: ${e.message}`);
+                    }
+                }
+            }
+            this.results[modelId] = modelInfo;
+            // compute summary
+            if (!modelInfo.error && modelInfo.promptResults.length) {
+                const valid = modelInfo.promptResults.filter(r => !r.error);
+                const avgLatency = valid.reduce((a,b) => a + b.latencyMs, 0) / valid.length;
+                const avgTps = valid.reduce((a,b) => a + parseFloat(b.tokensPerSec), 0) / valid.length;
+                const avgScore = valid.reduce((a,b) => a + b.scoring.score, 0) / valid.length;
+                const noQuestionRate = valid.filter(r => r.scoring.noQuestion).length / valid.length;
+                const noFirstPersonRate = valid.filter(r => r.scoring.noFirstPerson).length / valid.length;
+                const shortRate = valid.filter(r => r.scoring.sentenceCount <= 3).length / valid.length;
+                const keywordRate = valid.filter(r => r.scoring.hasKeyword).length / valid.length;
+                modelInfo.summary = { avgLatencyMs: avgLatency, avgTokensPerSec: avgTps, avgScore, noQuestionRate, noFirstPersonRate, shortRate, keywordRate };
+            } else {
+                modelInfo.summary = null;
+            }
+            this.log(`========== FINISHED ${modelId} ==========\n`);
+            return modelInfo;
+        }
+
+        async runAll(models) {
+            this.results = {};
+            for (const model of models) {
+                this.status(`Benchmarking ${model}...`);
+                await this.benchmarkModel(model);
+                // Force garbage collection hint (not guaranteed, but helps)
+                if (window.gc) window.gc();
+                await sleep(1000);
+            }
+            this.status("Benchmark complete!");
+            return this.results;
+        }
+    }
+
+    // ---------- UI Binding ----------
+    const startBtn = document.getElementById('startBenchmark');
+    const exportBtn = document.getElementById('exportLogs');
+    const logArea = document.getElementById('logArea');
+    const statusDiv = document.getElementById('statusMsg');
+    const summaryPanel = document.getElementById('summaryPanel');
+
+    function appendLog(text) {
+        const p = document.createElement('div');
+        p.textContent = text;
+        logArea.appendChild(p);
+        logArea.scrollTop = logArea.scrollHeight;
+    }
+
+    function updateStatus(text) {
+        statusDiv.textContent = text;
+    }
+
+    function exportResults(results) {
+        const dataStr = JSON.stringify(results, null, 2);
+        const blob = new Blob([dataStr], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `benchmark_${new Date().toISOString().replace(/:/g, '-')}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        appendLog(`📁 Exported results to JSON file.`);
+    }
+
+    function displaySummary(results) {
+        let html = '<h3>📊 Benchmark Summary</h3><table border="1" cellpadding="5" style="border-collapse: collapse; width: 100%;">';
+        html += '<tr><th>Model</th><th>Size(MB)</th><th>Avg Score (0-4)</th><th>Avg Latency (ms)</th><th>Tokens/sec</th><th>No ? rate</th><th>No "I" rate</th><th>Keyword rate</th><th>Error</th></tr>';
+        for (const [modelId, data] of Object.entries(results)) {
+            const summary = data.summary;
+            if (data.error) {
+                html += `<tr><td>${modelId}</td><td colspan="7" style="color:red;">❌ ${data.error}</td></tr>`;
+            } else if (summary) {
+                html += `<tr>
+                            <td>${modelId}</td>
+                            <td>${data.modelSizeMB || '?'}</td>
+                            <td>${summary.avgScore.toFixed(2)}</td>
+                            <td>${summary.avgLatencyMs.toFixed(0)}</td>
+                            <td>${summary.avgTokensPerSec.toFixed(1)}</td>
+                            <td>${(summary.noQuestionRate*100).toFixed(0)}%</td>
+                            <td>${(summary.noFirstPersonRate*100).toFixed(0)}%</td>
+                            <td>${(summary.keywordRate*100).toFixed(0)}%</td>
+                         </tr>`;
+            } else {
+                html += `<tr><td>${modelId}</td><td colspan="7">No valid data</td></tr>`;
+            }
+        }
+        html += '</table><p><em>Note: Score max 4 (auto: no ?, no I/me/my, short answer, keyword). Factuality must be checked manually in raw JSON.</em></p>';
+        summaryPanel.innerHTML = html;
+    }
+
+    startBtn.addEventListener('click', async () => {
+        const checkboxes = document.querySelectorAll('.models-list input[type="checkbox"]:checked');
+        const selectedModels = Array.from(checkboxes).map(cb => cb.value);
+        if (selectedModels.length === 0) {
+            appendLog("⚠️ Please select at least one model.");
+            return;
+        }
+        startBtn.disabled = true;
+        exportBtn.disabled = true;
+        logArea.innerHTML = '';
+        summaryPanel.innerHTML = '';
+        appendLog(`🚀 Starting automated benchmark on ${selectedModels.length} models: ${selectedModels.join(', ')}`);
+        appendLog(`📝 Will run ${EVAL_PROMPTS.length} prompts per model.\n`);
+        
+        const benchmark = new AutoBenchmark(appendLog, updateStatus);
+        try {
+            const results = await benchmark.runAll(selectedModels);
+            displaySummary(results);
+            exportResults(results);
+            appendLog("✅ Benchmark finished successfully. JSON exported.");
+        } catch (err) {
+            appendLog(`💥 Unexpected error: ${err.message}`);
+            console.error(err);
+        } finally {
+            startBtn.disabled = false;
+            exportBtn.disabled = false;
+            updateStatus("Benchmark completed or stopped.");
+        }
+    });
+
+    exportBtn.addEventListener('click', () => {
+        appendLog("Results are automatically exported at end of benchmark. Run a new benchmark to generate fresh JSON.");
+    });
+
+    // Initial instructions
+    appendLog("Welcome to Auto Benchmark. Select models and click 'Start Benchmark'.");
+    appendLog("⚠️ WARNING: This will download ~2-3GB of models into browser cache. It may take 10-30 minutes depending on your connection and GPU.");
+    appendLog("Each model is tested sequentially; errors are logged and execution continues.");
+</script>
+</body>
+</html>
