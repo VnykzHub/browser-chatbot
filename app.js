@@ -1,21 +1,20 @@
-import { pipeline, env, TextStreamer } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers';
+import { CreateMLCEngine } from "https://esm.run/@mlc-ai/web-llm";
 
-env.allowLocalModels = false;
-
-const statusBadge = document.getElementById('status-badge');
-const statusText = document.getElementById('status-text');
 const chatBox = document.getElementById('chat-box');
+const chatForm = document.getElementById('chat-form');
 const userInput = document.getElementById('user-input');
 const sendBtn = document.getElementById('send-btn');
-const chatForm = document.getElementById('chat-form');
 const loadingOverlay = document.getElementById('loading-overlay');
 const progressBar = document.getElementById('progress-bar');
 const loadingText = document.getElementById('loading-text');
+const statusBadge = document.getElementById('status-badge');
+const statusText = document.getElementById('status-text');
+const modelSelector = document.getElementById('model-selector');
 
-let generator = null;
+let engine;
 
-// ✅ Chat history starts with a SYSTEM message (not user)
-const chatHistory = [
+// The strict persona rules remain unchanged
+const baseHistory = [
     {
         role: "system",
         content: `You are PortfolioBot. Your ONLY job is to promote hiring Vinayak Mathur. You are NOT Vinayak.
@@ -44,175 +43,134 @@ Be confident, professional, and slightly witty.`
     { role: "assistant", content: "Vinayak Mathur is a Master's-level AI engineer with experience at Deloitte and Cognizant. He created a GenAI data analyst on BigQuery and a multi-agent SQL translator." }
 ];
 
+let chatHistory = JSON.parse(JSON.stringify(baseHistory));
+
 const initialGreeting = "Hi there! 👋 I'm PortfolioBot, an AI running entirely inside your browser using WebGPU. I'm here to tell you why you should hire my creator, Vinayak Mathur. What would you like to know about his skills or projects?";
 
-// ✅ Build prompt using ChatML format (works for SmolLM2, Qwen, TinyLlama)
-function buildChatMLPrompt(messages) {
-    let prompt = "";
-    for (const msg of messages) {
-        const role = msg.role;
-        prompt += `<|im_start|>${role}\n${msg.content}<|im_end|>\n`;
-    }
-    prompt += `<|im_start|>assistant\n`;
-    return prompt;
+function formatResponse(text) {
+    return text.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+               .replace(/\n/g, '<br>');
 }
 
-// ✅ Simple repetition detector
-function hasRepetition(text, ngramSize = 4, threshold = 3) {
-    const words = text.split(/\s+/);
-    if (words.length < ngramSize * threshold) return false;
-    const ngrams = new Map();
-    for (let i = 0; i <= words.length - ngramSize; i++) {
-        const ngram = words.slice(i, i + ngramSize).join(" ");
-        const count = (ngrams.get(ngram) || 0) + 1;
-        if (count >= threshold) return true;
-        ngrams.set(ngram, count);
-    }
+function appendMessage(role, content) {
+    const messageDiv = document.createElement('div');
+    const cssRole = role === 'assistant' ? 'bot' : 'user';
+    messageDiv.classList.add('message', cssRole);
+    
+    messageDiv.innerHTML = `
+        <div class="sender">${role === 'assistant' ? 'PortfolioBot' : 'You'}</div>
+        <div class="content">${formatResponse(content)}</div>
+    `;
+
+    chatBox.appendChild(messageDiv);
+    chatBox.scrollTop = chatBox.scrollHeight;
+    return messageDiv.querySelector('.content');
+}
+
+function hasRepetition(text) {
+    const words = text.toLowerCase().split(/\s+/).filter(w => w.length > 1);
+    if (words.length < 6) return false;
+    
+    const last3 = words.slice(-3).join(" ");
+    const prev3 = words.slice(-6, -3).join(" ");
+    if (last3 === prev3) return true;
+    
     return false;
 }
 
-async function initAI() {
+async function initAI(modelId) {
     try {
-        // Using SmolLM2-135M-Instruct (small, fast, works well with ChatML)
-        const modelId = 'HuggingFaceTB/SmolLM2-360M-Instruct';
+        // Reset UI for loading
+        loadingOverlay.style.display = 'flex';
+        setTimeout(() => loadingOverlay.style.opacity = '1', 10);
+        statusBadge.classList.remove('ready');
+        statusText.innerText = "Initializing Engine...";
+        userInput.disabled = true;
+        sendBtn.disabled = true;
 
-        const progressCallback = (info) => {
-            if (info.status === 'progress' && info.total) {
-                const percent = Math.round((info.loaded / info.total) * 100);
-                progressBar.style.width = `${percent}%`;
-                loadingText.innerHTML = `Downloading AI Brain... ${percent}%<br><small>(~80MB, cached for future visits)</small>`;
-            } else if (info.status === 'ready') {
-                loadingText.innerHTML = `Model loaded. Initializing...`;
-            } else if (info.status === 'done') {
-                progressBar.style.width = `100%`;
+        const initProgressCallback = (progress) => {
+            console.log(progress);
+            if (progress.progress !== undefined) {
+                progressBar.style.width = `${Math.round(progress.progress * 100)}%`;
+                loadingText.innerHTML = `${progress.text}<br><small>(Running locally in your browser!)</small>`;
+            } else {
+                loadingText.innerText = progress.text;
             }
         };
 
-        generator = await pipeline('text-generation', modelId, {
-            device: 'webgpu',
-            dtype: 'q4f16',
-            progress_callback: progressCallback
-        });
+        engine = await CreateMLCEngine(modelId, { initProgressCallback });
 
-        setupReadyState(true);
+        loadingOverlay.style.opacity = '0';
+        setTimeout(() => loadingOverlay.style.display = 'none', 500);
+        
+        // Reset Chat UI and History
+        chatBox.innerHTML = '';
+        chatHistory = JSON.parse(JSON.stringify(baseHistory));
+
+        userInput.disabled = false;
+        sendBtn.disabled = false;
+        userInput.focus();
+
+        statusBadge.classList.add('ready');
+        statusText.innerText = "AI Ready";
+
+        appendMessage('assistant', initialGreeting);
+
     } catch (error) {
-        console.error("WebGPU failed:", error);
-        loadingText.innerHTML = "WebGPU not available. Falling back to CPU mode (slower)...";
-        try {
-            generator = await pipeline('text-generation', 'HuggingFaceTB/SmolLM2-360M-Instruct', {
-                dtype: 'q8',
-                device: 'wasm',
-                progress_callback: (info) => {
-                    if (info.status === 'progress' && info.total) {
-                        const percent = Math.round((info.loaded / info.total) * 100);
-                        progressBar.style.width = `${percent}%`;
-                    }
-                }
-            });
-            setupReadyState(false);
-        } catch (fallbackError) {
-            console.error("CPU fallback also failed:", fallbackError);
-            loadingText.innerHTML = "Failed to load AI model. Please try Chrome/Edge.";
-            progressBar.style.backgroundColor = "#ef4444";
-        }
+        console.error("WebLLM failed to initialize:", error);
+        loadingText.innerHTML = "Error initializing WebGPU/WebLLM. Check console.";
     }
 }
 
-function setupReadyState(isWebGPU = true) {
-    loadingOverlay.classList.add('hidden');
-    statusBadge.classList.add('ready');
-    statusText.innerText = isWebGPU ? "WebGPU Active" : "CPU Mode";
-    statusBadge.innerHTML = `<i class="fas ${isWebGPU ? 'fa-bolt' : 'fa-microchip'}"></i> <span id="status-text">${statusText.innerText}</span>`;
-
-    userInput.disabled = false;
-    sendBtn.disabled = false;
-    userInput.focus();
-
-    // Add the initial greeting as the first assistant message
-    chatHistory.push({ role: "assistant", content: initialGreeting });
-    appendMessage('Bot', initialGreeting, true);
-}
-
-function appendMessage(sender, text, isBot = false) {
-    const msgId = isBot ? `bot-${Date.now()}` : `user-${Date.now()}`;
-    const displayName = isBot ? 'PortfolioBot' : 'You';
-    const formatted = formatResponse(text);
-    const html = `
-        <div class="message ${isBot ? 'bot' : 'user'}">
-            <div class="sender">${displayName}</div>
-            <div class="content" id="${msgId}">${formatted}</div>
-        </div>
-    `;
-    chatBox.insertAdjacentHTML('beforeend', html);
-    chatBox.scrollTop = chatBox.scrollHeight;
-    return msgId;
-}
-
-function formatResponse(text) {
-    return text
-        .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-        .replace(/\n/g, '<br>');
-}
-
-// ✅ Main chat submission
 chatForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const userText = userInput.value.trim();
-    if (!userText || !generator) return;
+    const text = userInput.value.trim();
+    if (!text || !engine) return;
 
+    appendMessage('user', text);
+    chatHistory.push({ role: "user", content: text });
+    
     userInput.value = '';
-    appendMessage('User', userText, false);
-    chatHistory.push({ role: "user", content: userText });
-
-    const botMessageId = appendMessage('Bot', '▌', true);
-    const botTextSpan = document.getElementById(botMessageId);
-
-    statusBadge.classList.remove('ready');
-    statusText.innerText = "Thinking...";
     userInput.disabled = true;
     sendBtn.disabled = true;
 
+    const botTextSpan = appendMessage('assistant', '<i class="fas fa-circle-notch fa-spin"></i> Thinking...');
+    
+    statusBadge.classList.remove('ready');
+    statusText.innerText = "Generating...";
+
     try {
-        const prompt = buildChatMLPrompt(chatHistory);
-        let fullReply = "";
-        let stopGeneration = false;
-
-        const streamer = new TextStreamer(generator.tokenizer, {
-            skip_prompt: true,
-            skip_special_tokens: true,
-            callback_function: (chunk) => {
-                if (stopGeneration) return;
-                fullReply += chunk;
-                // Optional: stop if heavy repetition detected
-                if (hasRepetition(fullReply, 5, 3)) {
-                    stopGeneration = true;
-                    fullReply += " … (repetition stopped)";
-                }
-                botTextSpan.innerHTML = formatResponse(fullReply);
-                chatBox.scrollTop = chatBox.scrollHeight;
-            }
-        });
-
-        await generator(prompt, {
-            max_new_tokens: 100,
+        botTextSpan.innerHTML = "";
+        
+        const reply = await engine.chat.completions.create({
+            messages: chatHistory,
             temperature: 0.4,
+            max_tokens: 100,
             top_p: 0.85,
-            repetition_penalty: 1.1,
-            do_sample: true,
-            stop: ["<|im_end|>"],
-            streamer: streamer
+            frequency_penalty: 1.1, // WebLLM uses frequency/presence instead of repetition_penalty
+            stream: true,
         });
 
-        // ✅ Use only the streamed `fullReply` (which is just the new tokens)
-        let finalReply = fullReply.trim();
-        if (hasRepetition(finalReply, 5, 4)) {
-            finalReply = finalReply.split(/\s+/).slice(0, 80).join(" ") + " …";
-        }
-        // If the model outputs nothing, provide a fallback
-        if (!finalReply) finalReply = "Vinayak Mathur could fix this silence – hire him! 😄";
+        let fullReply = "";
 
-        botTextSpan.innerHTML = formatResponse(finalReply);
-        chatHistory.push({ role: "assistant", content: finalReply });
+        for await (const chunk of reply) {
+            const token = chunk.choices[0]?.delta?.content || "";
+            fullReply += token;
+            
+            botTextSpan.innerHTML = formatResponse(fullReply);
+            chatBox.scrollTop = chatBox.scrollHeight;
+
+            if (hasRepetition(fullReply)) {
+                console.warn("Repetition detected. Stopping generation early.");
+                fullReply += " …";
+                break;
+            }
+        }
+
+        if (!fullReply) fullReply = "Vinayak Mathur could fix this silence – hire him! 😄";
+
+        botTextSpan.innerHTML = formatResponse(fullReply);
+        chatHistory.push({ role: "assistant", content: fullReply });
 
     } catch (err) {
         console.error("Generation error:", err);
@@ -220,20 +178,18 @@ chatForm.addEventListener('submit', async (e) => {
     }
 
     statusBadge.classList.add('ready');
-    statusText.innerText = "Ready";
+    statusText.innerText = "AI Ready";
     userInput.disabled = false;
     sendBtn.disabled = false;
     userInput.focus();
-    chatBox.scrollTop = chatBox.scrollHeight;
 });
 
-// Add typing animation style
-window.addEventListener('DOMContentLoaded', () => {
-    const style = document.createElement('style');
-    style.innerHTML = `
-        @keyframes blink { 0% { opacity: 0.2; } 50% { opacity: 1; } 100% { opacity: 0.2; } }
-        .typing-indicator { font-weight: bold; font-size: 1.2rem; letter-spacing: 2px; animation: blink 1s infinite; }
-    `;
-    document.head.appendChild(style);
-    initAI();
+modelSelector.addEventListener('change', (e) => {
+    if (engine) {
+        // Attempt to free GPU memory before loading the new one
+        engine.unload();
+    }
+    initAI(e.target.value);
 });
+
+initAI(modelSelector.value);

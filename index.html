@@ -27,9 +27,18 @@
                     <p class="title">Full-Stack & AI Engineer</p>
                 </div>
             </div>
-            <div class="status-badge" id="status-badge">
-                <i class="fas fa-microchip"></i>
-                <span id="status-text">Initializing Engine...</span>
+            <div class="header-controls">
+                <select id="model-selector" class="model-dropdown">
+                    <option value="Llama-3.2-1B-Instruct-q4f16_1-MLC" selected>Llama 3.2 (1B)</option>
+                    <option value="SmolLM2-360M-Instruct-q4f16_1-MLC">SmolLM2 (360M)</option>
+                    <option value="TinyLlama-1.1B-Chat-v1.0-q4f16_1-MLC">TinyLlama (1.1B)</option>
+                    <option value="Qwen2-0.5B-Instruct-q4f16_1-MLC">Qwen2 (0.5B)</option>
+                    <option value="gemma-2b-it-q4f16_1-MLC">Gemma (2B)</option>
+                </select>
+                <div class="status-badge" id="status-badge">
+                    <i class="fas fa-microchip"></i>
+                    <span id="status-text">Initializing Engine...</span>
+                </div>
             </div>
         </header>
 
