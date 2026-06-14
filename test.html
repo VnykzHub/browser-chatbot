@@ -114,23 +114,35 @@ Be confident, professional, and slightly witty.`;
             this.results = {};
         }
 
-        async loadModelWithRetry(modelId, timeoutMs = 60000) {
-            this.log(`[LOAD] Loading ${modelId}...`);
+        async loadModelWithRetry(modelId, timeoutMs = 300000) { // Increased to 5 minutes for huge downloads
+            this.log(`[LOAD] Requesting ${modelId} from WebLLM...`);
             const engine = new webllm.MLCEngine();
             let totalSizeMB = 0;
             let loadResolve, loadReject;
             const loadPromise = new Promise((res, rej) => { loadResolve = res; loadReject = rej; });
             let timeoutId = setTimeout(() => {
-                loadReject(new Error(`Timeout loading ${modelId} after ${timeoutMs}ms`));
+                loadReject(new Error(`Timeout loading ${modelId} after ${timeoutMs/1000} seconds. (Internet might be too slow for this model size)`));
             }, timeoutMs);
 
+            let lastLogTime = 0;
             const progressCallback = (report) => {
+                // Update the status UI with real-time download bytes and progress
+                this.status(`Downloading/Loading: ${report.text}`);
+                
+                // Print to the main log every 3 seconds to prove it isn't frozen
+                const now = Date.now();
+                if (now - lastLogTime > 3000) {
+                    this.log(`   ⏳ Progress: ${report.text}`);
+                    lastLogTime = now;
+                }
+
                 if (report.text.includes("Total param size")) {
                     const match = report.text.match(/size:\s*([\d.]+)\s*MB/);
                     if (match) totalSizeMB = parseFloat(match[1]);
                 }
                 if (report.progress === 1) {
                     clearTimeout(timeoutId);
+                    this.log(`   [INFO] Download complete. WebGPU compiling shaders...`);
                     loadResolve({ engine, totalSizeMB });
                 }
             };
